@@ -151,10 +151,45 @@ void NEXUSEQAudioProcessor::getStateInformation(juce::MemoryBlock& dest)
     auto state=parameters.copyState(); std::unique_ptr<juce::XmlElement> xml(state.createXml());
     copyXmlToBinary(*xml,dest);
 }
-void NEXUSEQAudioProcessor::setStateInformation(const void* data,int size)
+void NEXUSEQAudioProcessor::setStateInformation(const void* data, int size)
 {
-    std::unique_ptr<juce::XmlElement> xml(getXmlFromBinary(data,size));
-    if (xml && xml->hasTagName(parameters.state.getType())) parameters.replaceState(juce::ValueTree::fromXml(*xml));
+    // Hosts may provide empty, truncated, or outdated state chunks. Never pass
+    // an unvalidated tree into APVTS: a malformed tree can make the wrapper fail
+    // while the plugin is being instantiated.
+    if (data == nullptr || size <= 0)
+        return;
+
+    std::unique_ptr<juce::XmlElement> xml(getXmlFromBinary(data, size));
+    if (xml == nullptr || !xml->hasTagName(parameters.state.getType().toString()))
+        return;
+
+    auto incoming = juce::ValueTree::fromXml(*xml);
+    if (!incoming.isValid() || incoming.getType() != parameters.state.getType())
+        return;
+
+    // Validate every serialized parameter before replacing the live state.
+    // Unknown IDs and non-finite values are rejected; missing parameters are
+    // allowed so older presets can still load with defaults for new controls.
+    for (int i = 0; i < incoming.getNumChildren(); ++i)
+    {
+        const auto child = incoming.getChild(i);
+        if (!child.isValid() || child.getType() != juce::Identifier("PARAM"))
+            return;
+
+        const auto id = child.getProperty("id").toString();
+        if (id.isEmpty() || parameters.getParameter(id) == nullptr)
+            return;
+
+        const auto value = child.getProperty("value");
+        if (!value.isVoid())
+        {
+            const auto numericValue = value.toString().getDoubleValue();
+            if (!std::isfinite(numericValue))
+                return;
+        }
+    }
+
+    parameters.replaceState(incoming);
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new NEXUSEQAudioProcessor(); }
