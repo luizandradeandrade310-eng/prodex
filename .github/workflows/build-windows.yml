@@ -11,10 +11,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Extract project source
-        shell: pwsh
-        run: Expand-Archive -LiteralPath NEXUS_EQ_Source_Windows11.zip -DestinationPath . -Force
-
       - name: Configure
         run: cmake -S . -B build -A x64
 
